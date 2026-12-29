@@ -147,6 +147,9 @@
 (= (Truth_Negation (stv $s $c))
    (stv (- 1.0 $s) $c))
 
+; structural transformations say the same thing in another form: keep the premise truth
+(= (Truth_Identity $TV) $TV)
+
 (= (Truth_inversion (stv $Bs $Bc) (stv $ABs $ABc))
    ; confidence depends on Truth of (target) B node, which is not according to OpenCOG classic.
    ; confidence penality not according to OpenCOG classic PLN. Is weaker in this implementation.
@@ -322,6 +325,29 @@
                                     (STV $B)
                                     (STV $C) $T1 $T2)))
 
+;; Product <-> image transformations, after OpenNARS-for-Applications (src/NAL.h)
+;; ExtImage1/ExtImage2: (R /1 B), (R /2 A)    IntImage1/IntImage2: (R \\1 B), (R \\2 A)
+
+; ((A x B) --> R)  |-  (A --> (R /1 B)), (B --> (R /2 A))
+(= (|- ((Inheritance (Product $A $B) $R) $T))
+   ((Inheritance $A (ExtImage1 $R $B)) (Truth_Identity $T)))
+(= (|- ((Inheritance (Product $A $B) $R) $T))
+   ((Inheritance $B (ExtImage2 $R $A)) (Truth_Identity $T)))
+(= (|- ((Inheritance $A (ExtImage1 $R $B)) $T))
+   ((Inheritance (Product $A $B) $R) (Truth_Identity $T)))
+(= (|- ((Inheritance $B (ExtImage2 $R $A)) $T))
+   ((Inheritance (Product $A $B) $R) (Truth_Identity $T)))
+
+; (R --> (A x B))  |-  ((R \\1 B) --> A), ((R \\2 A) --> B)
+(= (|- ((Inheritance $R (Product $A $B)) $T))
+   ((Inheritance (IntImage1 $R $B) $A) (Truth_Identity $T)))
+(= (|- ((Inheritance $R (Product $A $B)) $T))
+   ((Inheritance (IntImage2 $R $A) $B) (Truth_Identity $T)))
+(= (|- ((Inheritance (IntImage1 $R $B) $A) $T))
+   ((Inheritance $R (Product $A $B)) (Truth_Identity $T)))
+(= (|- ((Inheritance (IntImage2 $R $A) $B) $T))
+   ((Inheritance $R (Product $A $B)) (Truth_Identity $T)))
+
 ;How many derivation steps (task selections)
 (= (PLN.Config.MaxSteps) 100)
 
@@ -373,6 +399,16 @@
        (let $lowestPriorityItem (BestCandidate PriorityRankNeg () $L)
             (LimitSize (exclude-item $lowestPriorityItem $L) $size))))
 
+;Derivations not yet believed. Identity-truth rules would otherwise requeue their own premise forever.
+(= (NewSentences $L $Known)
+   (if (== $L ())
+       ()
+       (let* (($head (car-atom $L))
+              ($rest (NewSentences (cdr-atom $L) $Known)))
+             (if (is-member $head $Known)
+                 $rest
+                 (append ($head) $rest)))))
+
 ;Priority-queue based task ranking deriver with belief buffer
 (= (PLN.Derive $Tasks $Beliefs $steps $maxsteps $taskqueuesize $beliefqueuesize)
    (if (or (> $steps $maxsteps) (== $Tasks ()))
@@ -389,7 +425,7 @@
                                                  (empty)))
                                        (case (|- $x) ((($T3 $TV3) (Sentence ($T3 $TV3) $Ev1)))))))
                  (progn (println! (SELECTED (Sentence $x $Ev1)))
-                        (PLN.Derive (LimitSize (exclude-item (Sentence $x $Ev1) (ConcatUnique $Tasks $derivations)) $taskqueuesize)
+                        (PLN.Derive (LimitSize (exclude-item (Sentence $x $Ev1) (ConcatUnique $Tasks (NewSentences $derivations $Beliefs))) $taskqueuesize)
                                     (LimitSize (ConcatUnique $Beliefs $derivations) $beliefqueuesize)
                                     (+ $steps 1)
                                     $maxsteps
